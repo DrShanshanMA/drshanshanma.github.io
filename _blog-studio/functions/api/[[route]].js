@@ -1,13 +1,110 @@
-import {validate,article,index,rss,sitemap,imageOK} from "../../public/render.mjs";
-const json=(r,s=200)=>new Response(JSON.stringify(r),{status:s,headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
-const cfg=e=>{for(const k of ["SUPABASE_URL","SUPABASE_PUBLISHABLE_KEY","BLOG_OWNER_ID","GITHUB_TOKEN","BLOG_BRANCH"])if(!e[k])throw Error("Blog Studio has not been configured.");if(!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(e.SUPABASE_URL))throw Error("Invalid project URL");return e};
-async function sb(e,path,token,opts={}){let r=await fetch(e.SUPABASE_URL+path,{...opts,headers:{apikey:e.SUPABASE_PUBLISHABLE_KEY,...(token?{Authorization:"Bearer "+token}:{}),"Content-Type":"application/json",...opts.headers}});if(!r.ok)throw Error(r.status===401?"Sign in again.":"Draft service request failed ("+r.status+").");return r.status===204?null:r.json()}
-async function gh(e,path,opts={}){const r=await fetch("https://api.github.com/repos/DrShanshanMA/drshanshanma.github.io"+path,{...opts,headers:{Authorization:"Bearer "+e.GITHUB_TOKEN,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"Shanshan-Ma-Blog-Studio","Content-Type":"application/json",...opts.headers}});if(!r.ok)throw Error("GitHub request failed ("+r.status+"). Nothing was confirmed published.");return r.json()}
-const request=(method,body)=>({method,body:JSON.stringify(body)});
-const decode=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,"")),c=>c.charCodeAt(0)));
-async function latest(e){let ref=await gh(e,"/git/ref/heads/"+encodeURIComponent(e.BLOG_BRANCH));let commit=await gh(e,"/git/commits/"+ref.object.sha);let file=await gh(e,"/contents/blog/manifest.json?ref="+encodeURIComponent(ref.object.sha));let posts=JSON.parse(decode(file.content));if(!Array.isArray(posts))throw Error("Invalid public manifest");return {head:ref.object.sha,tree:commit.tree.sha,posts}}
-function validID(id){return typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)}
-async function publish(e,row,remove){const state=await latest(e),previous=state.posts.find(x=>x.id===row.id);let posts=state.posts.filter(x=>x.id!==row.id);const entries=[];const put=(path,content)=>entries.push({path,mode:"100644",type:"blob",content});const del=path=>entries.push({path,mode:"100644",type:"blob",sha:null});if(remove){if(!previous)throw Error("This article is not published.");del("blog/"+previous.slug+"/index.html")}else{let p=validate(row.document);if(posts.some(x=>x.slug===p.slug))throw Error("This URL is already in use.");if(previous&&previous.slug!==p.slug)throw Error("Published article URLs cannot be changed. Unpublish first.");const assets=new Map(),hashes=[];for(const b of [p.cover,...p.blocks.filter(b=>b.type==="image")].filter(Boolean)){if(!imageOK(b.data))throw Error("Invalid image");const match=b.data.match(/^data:image\/(jpeg|png|webp);base64,(.*)$/);const bytes=Uint8Array.from(atob(match[2]),c=>c.charCodeAt(0));const mime=match[1];if((mime==="jpeg"&&(bytes[0]!==255||bytes[1]!==216))||(mime==="png"&&(bytes[0]!==137||bytes[1]!==80||bytes[2]!==78||bytes[3]!==71))||(mime==="webp"&&(String.fromCharCode(...bytes.slice(0,4))!=="RIFF"||String.fromCharCode(...bytes.slice(8,12))!=="WEBP")))throw Error("Image format mismatch");const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");let name="blog/assets/"+digest+"."+(mime==="jpeg"?"jpg":mime);assets.set(b,"/"+name);if(!hashes.includes(name)){hashes.push(name);if(!state.posts.some(x=>(x.assets||[]).includes(name))){let blob=await gh(e,"/git/blobs",request("POST",{content:match[2],encoding:"base64"}));entries.push({path:name,mode:"100644",type:"blob",sha:blob.sha})}}}const date=previous?.date||new Date().toISOString();const asset=b=>assets.get(b);put("blog/"+p.slug+"/index.html",article(p,date,asset));posts.push({id:row.id,slug:p.slug,title:p.title,summary:p.summary,category:p.category,tags:p.tags,date,image:p.cover?asset(p.cover):"",imageAlt:p.cover?.alt||"",assets:hashes,revision:row.updated_at})}
-for(const path of previous?.assets||[])if(!posts.some(x=>(x.assets||[]).includes(path)))del(path);
-posts.sort((a,b)=>b.date.localeCompare(a.date));put("blog/index.html",index(posts));put("blog/manifest.json",JSON.stringify(posts,null,2));put("blog/rss.xml",rss(posts));put("blog/sitemap.xml",sitemap(posts));let tree=await gh(e,"/git/trees",request("POST",{base_tree:state.tree,tree:entries}));let commit=await gh(e,"/git/commits",request("POST",{message:(remove?"Unpublish":"Publish")+" blog article",tree:tree.sha,parents:[state.head]}));await gh(e,"/git/refs/heads/"+encodeURIComponent(e.BLOG_BRANCH),request("PATCH",{sha:commit.sha,force:false}));return {commit:commit.sha,posts}}
-export async function onRequest({request:req,env}){try{const e=cfg(env),route=new URL(req.url).pathname.replace(/^\/api\//,"");if(req.method!=="GET"&&req.headers.get("origin")!==new URL(req.url).origin)return json({error:"Invalid origin"},403);if(route==="login"&&req.method==="POST"){let {email,password}=await req.json();const auth=await sb(e,"/auth/v1/token?grant_type=password",null,request("POST",{email,password}));if(auth.user?.id!==e.BLOG_OWNER_ID)return json({error:"Not authorized."},403);return json({access_token:auth.access_token,expires_in:auth.expires_in})}let token=req.headers.get("authorization")?.replace(/^Bearer /,"");if(!token)return json({error:"Sign in required."},401);const user=await sb(e,"/auth/v1/user",token);if(user.id!==e.BLOG_OWNER_ID)return json({error:"Not authorized."},403);const table="/rest/v1/blog_drafts";if(route==="drafts"&&req.method==="GET"){let drafts=await sb(e,table+"?select=id,document,updated_at&order=updated_at.desc",token);return json({drafts,posts:(await latest(e)).posts})}if(req.method!=="POST")return json({error:"Not found"},404);let data=await req.json();if(route==="save"){const doc=data.document;if(!doc||typeof doc!=="object"||JSON.stringify(doc).length>6500000)throw Error("Draft exceeds size limit.");if(data.id&&!validID(data.id))throw Error("Invalid draft ID");let rows=await sb(e,table+(data.id?"?id=eq."+data.id:""),token,{method:data.id?"PATCH":"POST",body:JSON.stringify({document:doc,updated_at:new Date().toISOString()}),headers:{Prefer:"return=representation"}});if(!rows?.length)throw Error("Draft not saved.");return json(rows[0])}if(!validID(data.id))throw Error("Invalid draft ID");let rows=await sb(e,table+"?id=eq."+data.id,token);if(!rows.length)throw Error("Draft not found.");if(route==="publish"||route==="unpublish")return json(await publish(e,rows[0],route==="unpublish"));if(route==="delete"){if((await latest(e)).posts.some(x=>x.id===data.id))throw Error("Unpublish before deleting the draft.");await sb(e,table+"?id=eq."+data.id,token,{method:"DELETE"});return json({ok:true})}return json({error:"Not found"},404)}catch(err){return json({error:err instanceof Error?err.message:"Request failed."},400)}}
+import {validate} from '../../public/render.mjs';
+import {baseFor} from '../../public/personal-render.mjs';
+import {json,cfg,sb,db,byOwner,getSite,identity,active,request,saved,idOK,handleOK,eq,profile,meta} from '../../server/service.mjs';
+import {githubStart,githubFinish,githubRepos,selectedRepo,configured} from '../../server/github.mjs';
+import {gitContext,latest,publish} from '../../server/git-publish.mjs';
+const privateDrafts='/rest/v1/blog_drafts';
+const safeSite=(s,origin)=>s?{...s,url:baseFor(s,origin)}:null;
+async function hostedRows(e,id){return db(e,'blog_publications?'+eq('owner_id',id)+'&order=date.desc')}
+async function statusPosts(e,id,site){
+ if(!site)return [];
+ if(site.mode==='hosted')return (await hostedRows(e,id)).map(r=>{const p=meta(r);delete p.image;return p});
+ return (await latest(await gitContext(e,site,id))).posts;
+}
+async function hostedPublish(e,id,row,remove){
+ const path='blog_publications?'+eq('owner_id',id)+'&'+eq('draft_id',row.id);
+ const old=(await db(e,path))[0];
+ if(remove){if(!old)throw Error('Article is not published.');await db(e,path,{method:'DELETE'})}
+ else{
+  const p=validate(row.document);
+  if(old&&old.slug!==p.slug)throw Error('Unpublish before changing a published URL.');
+  const values={owner_id:id,draft_id:row.id,slug:p.slug,document:p,revision:row.updated_at,date:old?.date||new Date().toISOString()};
+  await db(e,'blog_publications?on_conflict=owner_id,draft_id',{...request('POST',values),headers:{Prefer:'resolution=merge-duplicates,return=minimal'}});
+ }
+ return {posts:await statusPosts(e,id,{mode:'hosted'})};
+}
+export async function onRequest({request:req,env}){
+ try{
+  const e=cfg(env),url=new URL(req.url),route=url.pathname.replace(/^\/api\//,'');
+  if(req.method!=='GET'&&req.headers.get('origin')!==url.origin)return json({error:'Invalid origin'},403);
+  if(route==='login'&&req.method==='POST'){
+   const {email,password}=await req.json();
+   const auth=await sb(e,'/auth/v1/token?grant_type=password',null,request('POST',{email,password}));
+   if(!auth.user?.id||auth.user.is_anonymous||!await active(e,auth.user.id))return json({error:'Invitation required.'},403);
+   return json({access_token:auth.access_token,expires_in:auth.expires_in});
+  }
+  if(route==='recover'&&req.method==='POST'){
+   const {email}=await req.json();
+   try{await sb(e,'/auth/v1/recover?redirect_to='+encodeURIComponent(url.origin+'/'),null,request('POST',{email}))}catch{}
+   return json({ok:true});
+  }
+  const auth=await identity(e,req);
+  if(!auth)return json({error:'Sign in with an invited account.'},401);
+  const {user,token}=auth,id=user.id,admin=id===e.BLOG_OWNER_ID;
+  const site=await getSite(e,id);
+  if(route==='drafts'&&req.method==='GET'){
+   const drafts=await sb(e,privateDrafts+'?select=id,document,updated_at&order=updated_at.desc',token);
+   let posts=[],connectionError='';
+   try{posts=await statusPosts(e,id,site)}catch{connectionError='Reconnect GitHub to load published article status.'}
+   return json({drafts,posts,site:safeSite(site,url.origin),admin,githubAvailable:configured(e),connectionError});
+  }
+  if(route==='github/start'&&req.method==='GET')return json(await githubStart(e,id,url.origin));
+  if(route==='github/repos'&&req.method==='GET')return json(await githubRepos(e,id));
+  if(route==='admin/members'&&admin&&req.method==='GET')return json({members:await db(e,'blog_members?select=user_id,active')});
+  if(req.method!=='POST')return json({error:'Not found'},404);
+  const data=await req.json();
+  if(route==='password'){
+   if(typeof data.password!=='string'||data.password.length<12||data.password.length>200)throw Error('Use a password of at least 12 characters.');
+   await sb(e,'/auth/v1/user',token,request('PUT',{password:data.password}));return json({ok:true});
+  }
+  if(route==='admin/invite'&&admin){
+   if(typeof data.email!=='string'||data.email.length>254||!/^\S+@\S+\.\S+$/.test(data.email))throw Error('Enter an email address.');
+   const invited=await sb(e,'/auth/v1/invite?redirect_to='+encodeURIComponent(url.origin+'/'),null,request('POST',{email:data.email}),true);
+   const inviteId=invited.id||invited.user?.id;
+   if(!idOK(inviteId))throw Error('Invitation created; check Supabase Auth and add membership manually.');
+   await db(e,'blog_members?on_conflict=user_id',{...request('POST',{user_id:inviteId,active:true}),headers:{Prefer:'resolution=merge-duplicates,return=minimal'}});
+   return json({ok:true});
+  }
+  if(route==='admin/member'&&admin){
+   if(!idOK(data.id)||data.id===id||typeof data.active!=='boolean')throw Error('Invalid member.');
+   const updated=await db(e,'blog_members?'+eq('user_id',data.id),saved('PATCH',{active:data.active}));
+   if(!updated.length)throw Error('Unknown member.');
+   return json({ok:true});
+  }
+  if(route.startsWith('admin/'))return json({error:'Not authorized'},403);
+  if(route==='github/finish')return json(await githubFinish(e,id,url.origin,data));
+  if(route==='site'){
+   const values=profile(data);
+   if(site){
+    if(data.mode!==site.mode||data.handle!==site.handle||(site.mode==='github'&&data.repo!==site.repo))throw Error('Publishing destination is fixed after setup. Contact the administrator to migrate it safely.');
+    const rows=await byOwner(e,'blog_sites',id,saved('PATCH',values));return json({site:safeSite(rows[0],url.origin)});
+   }
+   if(!handleOK(data.handle))throw Error('Use 3–40 lowercase letters, numbers or hyphens for your blog address.');
+   if(!['hosted','github'].includes(data.mode))throw Error('Choose a publishing method.');
+   let repo=null,branch=null;
+   if(data.mode==='github'){({repo,branch}=await selectedRepo(e,id,data.repo));if(!branch)throw Error('Repository has no default branch.')}
+   const rows=await db(e,'blog_sites',saved('POST',{...values,owner_id:id,mode:data.mode,handle:data.handle,repo,branch}));
+   return json({site:safeSite(rows[0],url.origin)});
+  }
+  if(route==='save'){
+   const doc=data.document;
+   if(!doc||typeof doc!=='object'||Array.isArray(doc)||typeof doc.title!=='string'||JSON.stringify(doc).length>6500000)throw Error('Invalid or oversized draft.');
+   if(data.id&&!idOK(data.id))throw Error('Invalid draft ID');
+   const rows=await sb(e,privateDrafts+(data.id?'?'+eq('id',data.id):''),token,saved(data.id?'PATCH':'POST',{document:doc,updated_at:new Date().toISOString()}));
+   if(!rows.length)throw Error('Draft not saved.');return json(rows[0]);
+  }
+  if(!idOK(data.id))throw Error('Invalid draft ID');
+  const rows=await sb(e,privateDrafts+'?'+eq('id',data.id),token);
+  if(!rows.length||rows[0].owner_id!==id)throw Error('Draft not found.');
+  if(route==='publish'||route==='unpublish'){
+   if(!site)throw Error('Set up your website first.');
+   if(site.mode==='hosted')return json(await hostedPublish(e,id,rows[0],route==='unpublish'));
+   return json(await publish(await gitContext(e,site,id),rows[0],route==='unpublish'));
+  }
+  if(route==='delete'){
+   if((await statusPosts(e,id,site)).some(p=>p.id===data.id))throw Error('Unpublish before deleting.');
+   await sb(e,privateDrafts+'?'+eq('id',data.id),token,{method:'DELETE'});return json({ok:true});
+  }
+  return json({error:'Not found'},404);
+ }catch(err){return json({error:err instanceof Error?err.message:'Request failed.'},400)}
+}
