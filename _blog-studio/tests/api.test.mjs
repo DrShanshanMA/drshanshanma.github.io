@@ -89,7 +89,7 @@ test('administrator can generate private invitation links without sending email;
   const u=new URL(input),p=u.pathname,v=opts.body?JSON.parse(opts.body):null,t=opts.headers.Authorization?.replace('Bearer ','');
   if(p==='/auth/v1/user')return reply({id:t});
   if(p==='/rest/v1/blog_members'){
-   if(opts.method==='POST'){assert.equal(t,'server-only');assert.equal(v.user_id,C);member=true;return new Response(null,{status:204})}
+   if(opts.method==='POST'){assert.equal(t,'server-only');assert.equal(v.user_id,C);const status=member?200:201;member=true;return new Response(null,{status})}
    const who=u.searchParams.get('user_id')?.slice(3);
    return reply(who===C&&!member?[]:[{user_id:who,active:true}]);
   }
@@ -105,6 +105,7 @@ test('administrator can generate private invitation links without sending email;
   const r=await call('admin/invite-link','POST',{email:'friend@example.test'});
   assert.equal(r.status,200,await r.clone().text());const link=(await r.json()).url;
   assert.equal(link,origin+'/#invite_token='+hash);assert.equal(emailCalls,0);assert.ok(member);
+  const regenerated=await call('admin/invite-link','POST',{email:'friend@example.test'});assert.equal(regenerated.status,200,await regenerated.clone().text());assert.equal((await regenerated.json()).url,link);
   assert.equal((await call('accept-invitation','POST',{token_hash:hash},'', 'https://wrong.example')).status,403);
   const accepted=await call('accept-invitation','POST',{token_hash:hash},'');assert.equal(accepted.status,200);assert.equal((await accepted.json()).access_token,'test-friend-token');
   assert.equal((await call('accept-invitation','POST',{token_hash:hash},'')).status,400);

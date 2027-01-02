@@ -12,7 +12,14 @@ export async function sb(e,path,token,opts={},admin=false){
  const key=admin?e.SUPABASE_SERVICE_ROLE_KEY:e.SUPABASE_PUBLISHABLE_KEY;
  const r=await fetch(e.SUPABASE_URL+path,{...opts,headers:{apikey:key,...(admin?{Authorization:'Bearer '+key}:token?{Authorization:'Bearer '+token}:{}),'Content-Type':'application/json',...opts.headers}});
  if(!r.ok)throw Error('Account or data request failed ('+r.status+').');
- return r.status===204?null:r.json();
+ // PostgREST's return=minimal writes can succeed with 200 or 201 and no body, not only 204.
+ if(r.status===204||r.status===205)return null;
+ const raw=await r.text();
+ if(!raw.trim()){
+  if(/(?:^|[,; ])return=minimal(?:$|[,; ])/.test(opts.headers?.Prefer||''))return null;
+  throw Error('The account service returned an empty response.');
+ }
+ try{return JSON.parse(raw)}catch{throw Error('The account service returned an invalid response.')}
 }
 export const db=(e,path,opts={})=>sb(e,'/rest/v1/'+path,null,opts,true);
 export const byOwner=(e,table,id,opts={})=>db(e,table+'?'+eq('owner_id',id),opts);
