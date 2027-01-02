@@ -38,6 +38,16 @@ export async function onRequest({request:req,env}){
    try{await sb(e,'/auth/v1/recover?redirect_to='+encodeURIComponent(url.origin+'/'),null,request('POST',{email}))}catch{}
    return json({ok:true});
   }
+  // A link is consumed only after the recipient deliberately submits the password form.
+  if(route==='accept-invitation'&&req.method==='POST'){
+   const {token_hash}=await req.json();
+   if(typeof token_hash!=='string'||!(/^[a-zA-Z0-9_-]{32,256}$/).test(token_hash))return json({error:'Invalid invitation link.'},400);
+   let session;
+   try{session=await sb(e,'/auth/v1/verify',null,request('POST',{type:'invite',token_hash}))}
+   catch{return json({error:'This invitation has expired or already been used. Ask the administrator for a new invitation.'},400)}
+   if(!session.access_token||!idOK(session.user?.id)||session.user.is_anonymous||!await active(e,session.user.id))return json({error:'Invitation is no longer active.'},403);
+   return json({access_token:session.access_token});
+  }
   const auth=await identity(e,req);
   if(!auth)return json({error:'Sign in with an invited account.'},401);
   const {user,token}=auth,id=user.id,admin=id===e.BLOG_OWNER_ID;
@@ -57,13 +67,27 @@ export async function onRequest({request:req,env}){
    if(typeof data.password!=='string'||data.password.length<12||data.password.length>200)throw Error('Use a password of at least 12 characters.');
    await sb(e,'/auth/v1/user',token,request('PUT',{password:data.password}));return json({ok:true});
   }
-  if(route==='admin/invite'&&admin){
-   if(typeof data.email!=='string'||data.email.length>254||!/^\S+@\S+\.\S+$/.test(data.email))throw Error('Enter an email address.');
-   const invited=await sb(e,'/auth/v1/invite?redirect_to='+encodeURIComponent(url.origin+'/'),null,request('POST',{email:data.email}),true);
+  if(['admin/invite','admin/invite-link'].includes(route)&&admin){
+   if(typeof data.email!=='string'||data.email.length>254||!/^\S+@\S+\.\S+$/.test(data.email.trim()))throw Error('Enter an email address.');
+   const email=data.email.trim().toLowerCase(),makeLink=route==='admin/invite-link';
+   let invited;
+   try{
+    invited=makeLink
+     ?await sb(e,'/auth/v1/admin/generate_link',null,request('POST',{type:'invite',email,redirect_to:url.origin+'/'}),true)
+     :await sb(e,'/auth/v1/invite?redirect_to='+encodeURIComponent(url.origin+'/'),null,request('POST',{email}),true);
+   }catch(err){
+    if(!makeLink&&err.message.includes('(429)'))return json({error:'Email limit reached. Use Generate invitation link instead.'},429);
+    throw err;
+   }
    const inviteId=invited.id||invited.user?.id;
    if(!idOK(inviteId))throw Error('Invitation created; check Supabase Auth and add membership manually.');
+   // Never issue an onboarding link for a confirmed account; Supabase also rejects such invitations.
+   if(makeLink&&(invited.email_confirmed_at||invited.user?.email_confirmed_at))throw Error('This person already has a confirmed account.');
+   const hash=invited.hashed_token||invited.properties?.hashed_token;
+   if(makeLink&&(typeof hash!=='string'||!(/^[a-zA-Z0-9_-]{32,256}$/).test(hash)))throw Error('Could not generate a secure invitation link.');
    await db(e,'blog_members?on_conflict=user_id',{...request('POST',{user_id:inviteId,active:true}),headers:{Prefer:'resolution=merge-duplicates,return=minimal'}});
-   return json({ok:true});
+   // Fragment is not included in HTTP requests or referrer headers.
+   return makeLink?json({url:url.origin+'/#invite_token='+encodeURIComponent(hash)}):json({ok:true});
   }
   if(route==='admin/member'&&admin){
    if(!idOK(data.id)||data.id===id||typeof data.active!=='boolean')throw Error('Invalid member.');

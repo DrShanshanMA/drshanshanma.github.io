@@ -82,3 +82,32 @@ test('OAuth state is bound to the invited account and origin',async()=>{
  await assert.rejects(githubFinish(env,B,origin,{code:'code',state:a.state}),/Invalid GitHub connection state/);
  await assert.rejects(githubFinish(env,A,'https://evil.example',{code:'code',state:a.state}),/expired/);
 });
+test('administrator can generate private invitation links without sending email; link is single-use',async()=>{
+ const original=globalThis.fetch, hash='b'.repeat(64);
+ let member=false,consumed=false,generateCalls=0,emailCalls=0;
+ globalThis.fetch=async(input,opts={})=>{
+  const u=new URL(input),p=u.pathname,v=opts.body?JSON.parse(opts.body):null,t=opts.headers.Authorization?.replace('Bearer ','');
+  if(p==='/auth/v1/user')return reply({id:t});
+  if(p==='/rest/v1/blog_members'){
+   if(opts.method==='POST'){assert.equal(t,'server-only');assert.equal(v.user_id,C);member=true;return new Response(null,{status:204})}
+   const who=u.searchParams.get('user_id')?.slice(3);
+   return reply(who===C&&!member?[]:[{user_id:who,active:true}]);
+  }
+  if(p==='/rest/v1/blog_sites')return reply([]);
+  if(p==='/auth/v1/admin/generate_link'){generateCalls++;assert.equal(t,'server-only');assert.equal(v.type,'invite');assert.equal(v.email,'friend@example.test');return reply({id:C,hashed_token:hash,verification_type:'invite',email_confirmed_at:null})}
+  if(p==='/auth/v1/invite'){emailCalls++;return reply({},429)}
+  if(p==='/auth/v1/verify'){assert.equal(v.type,'invite');assert.equal(v.token_hash,hash);if(consumed)return reply({},403);consumed=true;return reply({user:{id:C},access_token:'test-friend-token'})}
+  throw Error('Unexpected endpoint '+p);
+ };
+ try{
+  assert.equal((await call('admin/invite-link','POST',{email:'friend@example.test'},B)).status,403);
+  assert.equal(generateCalls,0);
+  const r=await call('admin/invite-link','POST',{email:'friend@example.test'});
+  assert.equal(r.status,200,await r.clone().text());const link=(await r.json()).url;
+  assert.equal(link,origin+'/#invite_token='+hash);assert.equal(emailCalls,0);assert.ok(member);
+  assert.equal((await call('accept-invitation','POST',{token_hash:hash},'', 'https://wrong.example')).status,403);
+  const accepted=await call('accept-invitation','POST',{token_hash:hash},'');assert.equal(accepted.status,200);assert.equal((await accepted.json()).access_token,'test-friend-token');
+  assert.equal((await call('accept-invitation','POST',{token_hash:hash},'')).status,400);
+  const limited=await call('admin/invite','POST',{email:'friend@example.test'});assert.equal(limited.status,429);assert.match((await limited.json()).error,/Generate invitation link/);
+ }finally{globalThis.fetch=original}
+});

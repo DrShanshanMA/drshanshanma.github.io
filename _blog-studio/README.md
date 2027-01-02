@@ -22,3 +22,6 @@ Free tiers are a target, not a guarantee. Images are compressed in the browser a
 
 ## Tests
 Run `node --test _blog-studio/tests/*.test.mjs` from the repository root. The test suite mocks external APIs, exercises isolation and published snapshots, checks GitHub commit path and OAuth state, and retains renderer tests. Real authorization, email delivery and Cloudflare preview require setup.
+
+### Manual invitations without SMTP
+The administrator can generate a Supabase single-use invite link without sending an email. BlogStudio returns a private URL with the invitation token in its fragment; this is redeemed by POST only after the recipient submits the password form. Share it directly with the intended recipient (anyone with the link may activate that account); do not post the link publicly. Expiration is controlled by Supabase's email OTP expiration setting. The link is not stored or displayed after closing the invitation dialog. Email-based invites and password recovery still need a working SMTP provider for non-team recipients.
