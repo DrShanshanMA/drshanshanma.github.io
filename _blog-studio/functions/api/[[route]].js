@@ -55,7 +55,7 @@ export async function onRequest({request:req,env}){
   if(route==='drafts'&&req.method==='GET'){
    const drafts=await sb(e,privateDrafts+'?select=id,document,updated_at&order=updated_at.desc',token);
    let posts=[],connectionError='';
-   try{posts=await statusPosts(e,id,site)}catch{connectionError='Reconnect GitHub to load published article status.'}
+   try{posts=await statusPosts(e,id,site)}catch{connectionError=configured(e)?'Connect or reconnect GitHub to load published articles.':'Your website is configured. GitHub authorization still needs to be enabled by the administrator.'}
    return json({drafts,posts,site:safeSite(site,url.origin),admin,githubAvailable:configured(e),connectionError});
   }
   if(route==='github/start'&&req.method==='GET')return json(await githubStart(e,id,url.origin));

@@ -8,7 +8,7 @@ async function key(e){return crypto.subtle.importKey('raw',await crypto.subtle.d
 async function seal(e,id,value){const iv=crypto.getRandomValues(new Uint8Array(12));const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(id)},await key(e),enc.encode(JSON.stringify(value)));return b64(iv)+'.'+b64(cipher)}
 async function open(e,id,value){const [i,c]=value.split('.');return JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(i),additionalData:enc.encode(id)},await key(e),un64(c))))}
 export async function githubStart(e,id,origin){
- if(!configured(e))throw Error('GitHub connection is not configured yet. Choose hosted blog for now.');
+ if(!configured(e))throw Error('GitHub authorization has not been configured on this deployment. Contact the administrator.');
  const state=await seal(e,id,{expires:Date.now()+600000,origin,nonce:crypto.randomUUID()});
  const redirect=origin+'/github-callback.html';
  const url=new URL('https://github.com/login/oauth/authorize');url.search=new URLSearchParams({client_id:e.GITHUB_CLIENT_ID,state,redirect_uri:redirect});
@@ -50,10 +50,10 @@ export async function selectedRepo(e,id,repo){
  const {repos}=await githubRepos(e,id);
  const found=repos.find(x=>x.repo.toLowerCase()===String(repo).toLowerCase());
  if(!found)throw Error('Select a personal GitHub Pages repository you have authorized.');
- // Safety gate: the original website is never published to main in this branch.
+ // The owner approved activating the public academic Blog; other accounts must never target it.
  if(found.repo.toLowerCase()==='drshanshanma/drshanshanma.github.io'){
   if(id!==e.BLOG_OWNER_ID)throw Error('That repository belongs to the platform owner.');
-  found.branch='blog-studio-development';
+  found.branch='main';
  }
  return found;
 }

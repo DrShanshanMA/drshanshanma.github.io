@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {onRequest} from '../functions/api/[[route]].js';
 import {onRequest as publicPage} from '../functions/b/[[path]].js';
-import {publish} from '../server/git-publish.mjs';
+import {publish,gitContext} from '../server/git-publish.mjs';
 import {githubStart,githubFinish} from '../server/github.mjs';
 const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',C='33333333-3333-4333-8333-333333333333';
 const id='12345678-1234-4234-8234-123456789abc';
@@ -111,4 +111,10 @@ test('administrator can generate private invitation links without sending email;
   assert.equal((await call('accept-invitation','POST',{token_hash:hash},'')).status,400);
   const limited=await call('admin/invite','POST',{email:'friend@example.test'});assert.equal(limited.status,429);assert.match((await limited.json()).error,/Generate invitation link/);
  }finally{globalThis.fetch=original}
+});
+
+test('academic site publishing destination is owner-only and restricted to main', async()=>{
+ const personal={repo:'DrShanshanMA/drshanshanma.github.io',branch:'main',mode:'github'};
+ await assert.rejects(gitContext(env,personal,B),/Invalid academic website/);
+ await assert.rejects(gitContext(env,{...personal,branch:'blog-studio-development'},A),/Invalid academic website/);
 });

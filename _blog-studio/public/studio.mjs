@@ -21,7 +21,7 @@ $("publish").onclick=()=>action("publish");$("unpublish").onclick=()=>action("un
 
 function applySite(){
  $("header-site").textContent=site?.name||"Your writing workspace";
- $("public-link").hidden=!site||site.repo?.toLowerCase()==="drshanshanma/drshanshanma.github.io";
+ $("public-link").hidden=!site;
  if(site){$("public-link").href=site.url}else $("public-link").removeAttribute("href");
 }
 function modeUI(){
