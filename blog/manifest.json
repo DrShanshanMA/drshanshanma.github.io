@@ -1,1 +1,21 @@
-[]
+[
+  {
+    "id": "410fcbf5-53ba-4781-8b3c-b92ef7ac5a75",
+    "slug": "cloning-professors-for-lecture-videos-read-this-first",
+    "title": "Cloning Professors for Lecture Videos? Read This First",
+    "summary": "This article introduces some tips of cloning professors for instructional videos ",
+    "category": "AI & Education",
+    "tags": [
+      "Digital Twin",
+      "Lecture videos",
+      "Generative AI"
+    ],
+    "date": "2027-01-02T03:01:57.475Z",
+    "image": "/blog/assets/b9f3af98839a61f35635567efe1f893282af2179af7d8da42e349e477759ed84.webp",
+    "imageAlt": "Two identical professor images ",
+    "assets": [
+      "blog/assets/b9f3af98839a61f35635567efe1f893282af2179af7d8da42e349e477759ed84.webp"
+    ],
+    "revision": "2027-01-02T01:26:54.795+00:00"
+  }
+]
